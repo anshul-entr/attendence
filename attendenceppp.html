@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tution — Attendance Tracker</title>
+
+  <!-- Tailwind CDN (for quick prototyping) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    /* small custom styles */
+    .progress-bg { background: linear-gradient(90deg,#34d399,#06b6d4); }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+
+<main class="max-w-6xl mx-auto p-6">
+
+  <!-- Header -->
+  <header class="flex items-center justify-between mb-6">
+    <div>
+      <h1 class="text-2xl font-extrabold text-indigo-600">Campus Wolf</h1>
+      <p class="text-sm text-slate-600">Attendance Tracker — Add students, mark present/absent, see percentages</p>
+    </div>
+    <div class="space-x-2">
+      <button id="exportAllBtn" class="px-3 py-2 bg-emerald-500 text-white rounded hover:bg-emerald-600">Export Full CSV</button>
+      <button id="resetAllBtn" class="px-3 py-2 bg-red-500 text-white rounded hover:bg-red-600">Reset All</button>
+    </div>
+  </header>
+
+  <!-- Controls -->
+  <section class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+    <!-- Add Student -->
+    <div class="panel bg-white p-4 rounded shadow">
+      <h2 class="font-semibold mb-2">Add Student</h2>
+      <form id="addStudentForm" class="space-y-3">
+        <input id="studentName" required placeholder="Student name" class="w-full px-3 py-2 border rounded" />
+        <input id="studentRoll" placeholder="Roll / ID (optional)" class="w-full px-3 py-2 border rounded" />
+        <div class="flex gap-2">
+          <button class="btn-add px-3 py-2 bg-indigo-600 text-white rounded">Add Student</button>
+          <button id="importSample" type="button" class="px-3 py-2 bg-gray-100 rounded">Add Sample</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Date & Bulk actions -->
+    <div class="panel bg-white p-4 rounded shadow">
+      <h2 class="font-semibold mb-2">Date & Bulk</h2>
+      <div class="space-y-3">
+        <label class="text-sm text-slate-600">Select Date</label>
+        <input id="datePicker" type="date" class="w-full px-3 py-2 border rounded" />
+        <div class="flex gap-2">
+          <button id="markAllPresent" class="px-3 py-2 bg-green-500 text-white rounded">Mark All Present</button>
+          <button id="markAllAbsent" class="px-3 py-2 bg-red-500 text-white rounded">Mark All Absent</button>
+        </div>
+        <div class="flex gap-2">
+          <button id="exportDateBtn" class="px-3 py-2 bg-emerald-400 text-white rounded">Export Date CSV</button>
+          <button id="clearDateBtn" class="px-3 py-2 bg-yellow-400 text-white rounded">Clear This Date</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Summary -->
+    <div class="panel bg-white p-4 rounded shadow">
+      <h2 class="font-semibold mb-2">Summary</h2>
+      <div class="space-y-3">
+        <div class="text-sm text-slate-600">Total Students: <span id="totalStudents">0</span></div>
+        <div class="text-sm text-slate-600">Total Dates Recorded: <span id="totalDates">0</span></div>
+        <div class="mt-2">
+          <label class="text-sm text-slate-600">Highlight low attendance threshold (%)</label>
+          <input id="lowThreshold" type="number" min="0" max="100" value="75" class="w-full px-3 py-2 border rounded"/>
+        </div>
+        <div class="mt-3">
+          <div class="text-sm text-slate-600">Selected date: <strong id="selDateText"></strong></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Students Table -->
+  <section class="bg-white rounded shadow overflow-hidden">
+    <div class="p-4 border-b">
+      <div class="flex items-center justify-between">
+        <h3 class="font-semibold">Students & Attendance</h3>
+        <div class="flex items-center gap-2">
+          <input id="searchInput" placeholder="Search name or roll" class="px-3 py-2 border rounded" />
+          <select id="sortSelect" class="px-3 py-2 border rounded">
+            <option value="name">Sort by Name</option>
+            <option value="percent">Sort by % (desc)</option>
+            <option value="present">Sort by Presents</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="p-4 overflow-x-auto">
+      <table class="w-full table-auto text-sm">
+        <thead class="text-slate-700">
+          <tr>
+            <th class="px-3 py-2 text-left">#</th>
+            <th class="px-3 py-2 text-left">Name</th>
+            <th class="px-3 py-2 text-left">Roll</th>
+            <th class="px-3 py-2 text-left">Presents</th>
+            <th class="px-3 py-2 text-left">Total Days</th>
+            <th class="px-3 py-2 text-left">Attendance %</th>
+            <th class="px-3 py-2 text-left">Mark</th>
+            <th class="px-3 py-2 text-left">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="studentsTbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="mt-6 text-sm text-slate-500">
+    <p>Data is stored locally in your browser (localStorage). Export CSV to save data externally.</p>
+  </footer>
+
+</main>
+
+<script>
+/*
+  Campus Wolf — Client-side Attendance Tracker
+  Data structures (stored in localStorage):
+   - cw_students => [{id, name, roll}]
+   - cw_dates => [ 'YYYY-MM-DD', ... ]   (all dates recorded)
+   - cw_records => { date1: { studentId: 'P' | 'A' }, date2: {...} }
+*/
+
+const STORAGE_KEYS = { students: 'cw_students', dates: 'cw_dates', records: 'cw_records' };
+
+// helpers
+const $ = id => document.getElementById(id);
+const uid = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+
+function readJSON(k, fallback){
+  try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fallback; }
+  catch(e){ return fallback; }
+}
+function writeJSON(k, v){ localStorage.setItem(k, JSON.stringify(v)); }
+
+// state
+let students = readJSON(STORAGE_KEYS.students, []);
+let dates = readJSON(STORAGE_KEYS.dates, []);
+let records = readJSON(STORAGE_KEYS.records, {}); // { date: { id: 'P'|'A' } }
+let selectedDate = null;
+
+// DOM nodes
+const datePicker = $('datePicker');
+const studentsTbody = $('studentsTbody');
+const totalStudentsEl = $('totalStudents');
+const totalDatesEl = $('totalDates');
+const selDateText = $('selDateText');
+const searchInput = $('searchInput');
+const sortSelect = $('sortSelect');
+const lowThresholdInput = $('lowThreshold');
+
+// init
+(function init(){
+  // set today's date by default (ISO)
+  const today = new Date().toISOString().slice(0,10);
+  datePicker.value = today;
+  selectedDate = datePicker.value;
+  if(!dates.includes(selectedDate)) { /* don't auto-add date until someone marks */ }
+  selDateText.textContent = selectedDate;
+
+  // render
+  renderAll();
+
+  // event bindings
+  $('addStudentForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = $('studentName').value.trim();
+    const roll = $('studentRoll').value.trim();
+    if(!name) return alert('Enter student name');
+    addStudent(name, roll);
+    $('studentName').value = ''; $('studentRoll').value = '';
+  });
+
+  $('importSample').addEventListener('click', addSampleData);
+  datePicker.addEventListener('change', e => { selectedDate = e.target.value; selDateText.textContent = selectedDate; renderAll(); });
+  $('markAllPresent').addEventListener('click', ()=>bulkMark('P'));
+  $('markAllAbsent').addEventListener('click', ()=>bulkMark('A'));
+  $('exportDateBtn').addEventListener('click', exportDateCSV);
+  $('exportAllBtn').addEventListener('click', exportAllCSV);
+  $('clearDateBtn').addEventListener('click', clearDateForSelected);
+  $('resetAllBtn').addEventListener('click', resetAllData);
+  searchInput.addEventListener('input', renderStudentsTable);
+  sortSelect.addEventListener('change', renderStudentsTable);
+  lowThresholdInput.addEventListener('change', renderStudentsTable);
+})();
+
+function persist(){
+  writeJSON(STORAGE_KEYS.students, students);
+  writeJSON(STORAGE_KEYS.dates, dates);
+  writeJSON(STORAGE_KEYS.records, records);
+}
+
+function addStudent(name, roll=''){
+  const id = uid();
+  students.push({ id, name, roll });
+  persist();
+  renderAll();
+}
+
+// add some sample students
+function addSampleData(){
+  const sample = [
+    {id: uid(), name: 'Aisha Khan', roll: 'A001'},
+    {id: uid(), name: 'Raj Patel', roll: 'A002'},
+    {id: uid(), name: 'Sneha Verma', roll: 'A003'},
+    {id: uid(), name: 'Karan Singh', roll: 'A004'}
+  ];
+  students = students.concat(sample);
+  persist();
+  renderAll();
+}
+
+function removeStudent(id){
+  if(!confirm('Remove student and all their attendance?')) return;
+  students = students.filter(s=>s.id!==id);
+  // remove student from records
+  for(const d of Object.keys(records)){
+    if(records[d] && records[d][id]) delete records[d][id];
+  }
+  persist();
+  renderAll();
+}
+
+function ensureDateExists(date){
+  if(!dates.includes(date)){
+    dates.push(date);
+    dates.sort(); // keep order
+  }
+  if(!records[date]) records[date] = {};
+  persist();
+}
+
+function markAttendance(id, status){
+  // status: 'P' or 'A'
+  ensureDateExists(selectedDate);
+  records[selectedDate][id] = status;
+  persist();
+  renderStudentsTable();
+  renderSummary();
+}
+
+function bulkMark(status){
+  if(!students.length) return alert('No students to mark.');
+  if(!confirm(`Mark ALL students as ${status === 'P' ? 'Present' : 'Absent'} for ${selectedDate}?`)) return;
+  ensureDateExists(selectedDate);
+  records[selectedDate] = records[selectedDate] || {};
+  for(const s of students) records[selectedDate][s.id] = status;
+  persist();
+  renderStudentsTable();
+  renderSummary();
+}
+
+function clearDateForSelected(){
+  if(!confirm(`Clear attendance for ${selectedDate}?`)) return;
+  if(records[selectedDate]) delete records[selectedDate];
+  dates = dates.filter(d => d !== selectedDate);
+  persist();
+  renderAll();
+}
+
+function resetAllData(){
+  if(!confirm('This will remove ALL students and attendance data permanently. Continue?')) return;
+  students = [];
+  dates = [];
+  records = {};
+  persist();
+  renderAll();
+}
+
+function getTotalDays(){ return dates.length; }
+
+// compute present count for a student across all recorded dates
+function getStudentStats(studentId){
+  let present = 0;
+  for(const d of dates){
+    const dayRec = records[d] || {};
+    if(dayRec[studentId] === 'P') present++;
+  }
+  const total = getTotalDays();
+  const percent = total === 0 ? 0 : Math.round((present / total) * 100);
+  return { present, total, percent };
+}
+
+function renderAll(){
+  // ensure selectedDate valid text
+  selDateText.textContent = selectedDate;
+  renderStudentsTable();
+  renderSummary();
+}
+
+function renderSummary(){
+  totalStudentsEl.textContent = students.length;
+  totalDatesEl.textContent = getTotalDays();
+}
+
+function renderStudentsTable(){
+  // filter & sort
+  const q = searchInput.value.trim().toLowerCase();
+  let list = students.slice();
+
+  const sortBy = sortSelect.value;
+  if(sortBy === 'name') list.sort((a,b)=>a.name.localeCompare(b.name));
+  else if(sortBy === 'present') list.sort((a,b)=> getStudentStats(b.id).present - getStudentStats(a.id).present);
+  else if(sortBy === 'percent') list.sort((a,b)=> getStudentStats(b.id).percent - getStudentStats(a.id).percent);
+
+  if(q) list = list.filter(s => s.name.toLowerCase().includes(q) || (s.roll || '').toLowerCase().includes(q));
+
+  // build table rows
+  studentsTbody.innerHTML = '';
+  let idx = 1;
+  for(const s of list){
+    const stats = getStudentStats(s.id);
+    // determine status for selected date
+    const dayRec = records[selectedDate] || {};
+    const status = dayRec[s.id] || '';
+
+    const tr = document.createElement('tr');
+    tr.className = 'border-t';
+    tr.innerHTML = `
+      <td class="px-3 py-2">${idx++}</td>
+      <td class="px-3 py-2">${escapeHTML(s.name)}</td>
+      <td class="px-3 py-2">${escapeHTML(s.roll || '')}</td>
+      <td class="px-3 py-2">${stats.present}</td>
+      <td class="px-3 py-2">${stats.total}</td>
+      <td class="px-3 py-2">
+        <div class="w-36 bg-slate-100 rounded-full h-3 overflow-hidden">
+          <div style="width:${stats.percent}% " class="h-3 progress-bg"></div>
+        </div>
+        <div class="text-xs mt-1">${stats.percent}%</div>
+      </td>
+      <td class="px-3 py-2">
+        <div class="flex gap-2">
+          <button data-id="${s.id}" data-action="P" class="mark-btn px-2 py-1 bg-green-500 text-white rounded ${status==='P'?'opacity-90':''}">Present</button>
+          <button data-id="${s.id}" data-action="A" class="mark-btn px-2 py-1 bg-red-500 text-white rounded ${status==='A'?'opacity-90':''}">Absent</button>
+        </div>
+      </td>
+      <td class="px-3 py-2">
+        <button data-id="${s.id}" class="del-btn px-2 py-1 bg-gray-100 rounded">Delete</button>
+      </td>
+    `;
+    studentsTbody.appendChild(tr);
+  }
+
+  // attach listeners for mark & delete buttons
+  document.querySelectorAll('.mark-btn').forEach(btn=>{
+    btn.addEventListener('click', (e)=>{
+      const id = e.currentTarget.getAttribute('data-id');
+      const action = e.currentTarget.getAttribute('data-action');
+      markAttendance(id, action);
+    });
+  });
+  document.querySelectorAll('.del-btn').forEach(btn=>{
+    btn.addEventListener('click', (e)=>{
+      const id = e.currentTarget.getAttribute('data-id');
+      removeStudent(id);
+    });
+  });
+}
+
+// CSV export helpers
+function exportDateCSV(){
+  if(!dates.includes(selectedDate)) return alert('No attendance recorded for this date.');
+  const rows = [['Name','Roll','Status','Date']];
+  for(const s of students){
+    const status = (records[selectedDate] && records[selectedDate][s.id]) || 'N/A';
+    rows.push([s.name || '', s.roll || '', status, selectedDate]);
+  }
+  downloadCSV(rows, `attendance_${selectedDate}.csv`);
+}
+
+function exportAllCSV(){
+  // full report: header (Name, Roll, for each date: d1,d2,...)
+  if(dates.length === 0) return alert('No dates recorded yet.');
+  const header = ['Name','Roll', ...dates];
+  const rows = [header];
+  for(const s of students){
+    const row = [s.name || '', s.roll || ''];
+    for(const d of dates){
+      row.push((records[d] && records[d][s.id]) || '');
+    }
+    rows.push(row);
+  }
+  downloadCSV(rows, 'attendance_full.csv');
+}
+
+function downloadCSV(rows, filename){
+  const csv = rows.map(r => r.map(cell => `"${String(cell).replace(/"/g,'""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// small HTML escape for safety
+function escapeHTML(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+</script>
+</body>
+</html>
